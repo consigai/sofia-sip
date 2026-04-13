@@ -3021,9 +3021,18 @@ static void tport_parse(tport_t *self, int complete, su_time_t now)
       SU_DEBUG_3(("%s(%p): too large message from " TPN_FORMAT "\n",
 		  __func__, (void *)self, TPN_ARGS(self->tp_name)));
 
-    /* Do not try to read anymore from this connection? */
+    /* Do not try to read anymore from this connection?
+     *
+     * Skip stall for zero-byte messages: a SIP CRLF keep-alive (RFC 5626
+     * Section 4.4.1) can leave a zero-byte msg with MSG_FLG_ERROR after the
+     * keep-alive bytes are consumed.  This is normal protocol behavior, not a
+     * damaged stream.  Stalling the transport on it would permanently kill
+     * the TCP connection (tp_recv_close prevents tport_continue from
+     * re-enabling reads).
+     */
     if (tport_is_stream(self) &&
-	msg_get_flags(msg, MSG_FLG_TOOLARGE | MSG_FLG_ERROR))
+	msg_get_flags(msg, MSG_FLG_TOOLARGE | MSG_FLG_ERROR) &&
+	msg_size(msg) > 0)
       self->tp_recv_close = stall = 1;
 
     if (n == -1)
