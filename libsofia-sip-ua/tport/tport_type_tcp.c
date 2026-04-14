@@ -284,13 +284,31 @@ int tport_recv_stream(tport_t *self)
   initial = self->tp_msg == NULL;
   memset(&self->tp_ptime, 0, sizeof self->tp_ptime);
 
-  while (initial && N <= 8) {	/* Check for whitespace */
+  /* Strip leading CRLF keep-alive bytes (RFC 5626 Section 4.4.1).
+   *
+   * A SIP CRLF keep-alive can arrive in the same TCP segment as a
+   * subsequent SIP message.  The original code only checked for CRLF
+   * when N <= 8, meaning bundled CRLF+SIP (N > 8) was fed directly
+   * into the SIP parser, corrupting the message and permanently
+   * stalling the transport.
+   *
+   * Fix: always peek at the leading bytes of a new message to strip
+   * CRLF whitespace before SIP parsing begins.  The peek buffer is
+   * capped at 8 bytes (matching the original guard) to avoid reading
+   * SIP data that belongs to the message parser.
+   */
+  while (initial && N > 0) {
     char crlf[9];
-    size_t i;
+    ssize_t peek_n;
+    size_t i, peek_len;
 
-    n = su_recv(self->tp_socket, crlf, N, MSG_PEEK);
+    peek_len = (size_t)N < sizeof(crlf) ? (size_t)N : sizeof(crlf) - 1;
 
-    i = ws_span(crlf, n);
+    peek_n = su_recv(self->tp_socket, crlf, peek_len, MSG_PEEK);
+    if (peek_n <= 0)
+      break;
+
+    i = ws_span(crlf, peek_n);
     if (i == 0)
       break;
 
